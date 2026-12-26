@@ -1,0 +1,67 @@
+/** @format */
+
+'use client';
+
+import { useEffect } from 'react';
+import { THEME_INIT_SCRIPT, parsePageWidthPercent } from '@xernerx/react-providers';
+
+export { THEME_INIT_SCRIPT };
+
+export interface ThemeScriptProps {
+	storageKeyPrefix?: string;
+}
+
+/**
+ * Hydrates stored theme, accent, zoom, gap, page width, and Electron class on <html>.
+ */
+export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps) {
+	useEffect(() => {
+		try {
+			const bridge = (window as unknown as { electron?: { isXernerxDesktop?: boolean; minimize?: unknown; close?: unknown } }).electron;
+			const isXernerxElectron = Boolean(bridge && (bridge.isXernerxDesktop || typeof bridge.minimize === 'function' || typeof bridge.close === 'function'));
+			document.documentElement.classList.toggle('is-electron', isXernerxElectron);
+
+			const getPref = (key: string) => {
+				const match = document.cookie.match(new RegExp(`(^| )${key}=([^;]+)`));
+				if (match) return match[2];
+				return window.localStorage.getItem(`${storageKeyPrefix}${key}`) ?? window.localStorage.getItem(key);
+			};
+
+			const setThemeVar = (name: string, value: string) => {
+				document.documentElement.style.setProperty(name, value);
+				if (document.body) {
+					document.body.style.setProperty(name, value);
+				}
+			};
+
+			const accent = getPref('accent');
+			if (accent) setThemeVar('--accent', accent);
+
+			const theme = getPref('theme');
+			if (theme) {
+				const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+				document.documentElement.classList.toggle('dark', isDark);
+			}
+
+			const zoom = getPref('uiZoom');
+			if (zoom) {
+				const parsedZoom = parseInt(zoom, 10);
+				if (!isNaN(parsedZoom)) {
+					setThemeVar('--ui-zoom', String(parsedZoom / 100));
+					setThemeVar('--ui-scale', String(parsedZoom));
+				}
+			}
+
+			const gap = getPref('uiGap');
+			if (gap) setThemeVar('--ui-gap', `${gap}px`);
+
+			const pageWidth = getPref('pageWidth');
+			setThemeVar('--page-width', `${parsePageWidthPercent(pageWidth ?? 90)}%`);
+
+			const textScale = getPref('textScale');
+			if (textScale) setThemeVar('--text-scale', `${textScale}px`);
+		} catch {}
+	}, [storageKeyPrefix]);
+
+	return null;
+}

@@ -1,0 +1,9 @@
+{
+	"name": "@xernerx/react-components",
+	"entryPoints": ["src/index.ts", "src/CodeBlock.tsx", "src/Markdown.tsx"],
+	"exclude": ["node_modules", "test", "dist"],
+	"readme": "README.md",
+	"includeVersion": true,
+	"out": "./docs",
+	"json": "./docs/docs.json"
+}
