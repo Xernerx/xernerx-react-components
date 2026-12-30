@@ -17,7 +17,18 @@ export default defineConfig({
 	tsconfig: 'tsconfig.json',
 	treeshake: true,
 	target: 'es2022',
-	external: ['react', 'react-dom', 'lucide-react', 'framer-motion', 'react-markdown', 'react-syntax-highlighter', /^react-syntax-highlighter\/.*/, '@xernerx/react-providers', '@xernerx/react-ui'],
+	external: [
+		'react',
+		'react-dom',
+		'lucide-react',
+		'framer-motion',
+		'react-markdown',
+		'remark-gfm',
+		'react-syntax-highlighter',
+		/^react-syntax-highlighter\/.*/,
+		'@xernerx/react-providers',
+		'@xernerx/react-ui',
+	],
 	async onSuccess() {
 		for (const file of ['dist/index.js', 'dist/code.js', 'dist/markdown.js']) {
 			const content = readFileSync(file, 'utf8');

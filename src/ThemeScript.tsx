@@ -3,7 +3,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { THEME_INIT_SCRIPT, parsePageWidthPercent } from '@xernerx/react-providers';
+import { THEME_INIT_SCRIPT, normalizeRemScale, parsePageWidthPercent } from '@xernerx/react-providers';
 
 export { THEME_INIT_SCRIPT };
 
@@ -29,9 +29,6 @@ export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps)
 
 			const setThemeVar = (name: string, value: string) => {
 				document.documentElement.style.setProperty(name, value);
-				if (document.body) {
-					document.body.style.setProperty(name, value);
-				}
 			};
 
 			const accent = getPref('accent');
@@ -41,6 +38,7 @@ export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps)
 			if (theme) {
 				const isDark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 				document.documentElement.classList.toggle('dark', isDark);
+				document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
 			}
 
 			const zoom = getPref('uiZoom');
@@ -49,17 +47,22 @@ export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps)
 				if (!isNaN(parsedZoom)) {
 					setThemeVar('--ui-zoom', String(parsedZoom / 100));
 					setThemeVar('--ui-scale', String(parsedZoom));
+					if (parsedZoom !== 100) {
+						document.documentElement.setAttribute('data-ui-zoom', String(parsedZoom));
+					} else {
+						document.documentElement.removeAttribute('data-ui-zoom');
+					}
 				}
 			}
 
 			const gap = getPref('uiGap');
-			if (gap) setThemeVar('--ui-gap', `${gap}px`);
+			if (gap && !isNaN(Number(gap))) setThemeVar('--ui-gap', `${normalizeRemScale(Number(gap), 0.5, 2)}rem`);
 
 			const pageWidth = getPref('pageWidth');
 			setThemeVar('--page-width', `${parsePageWidthPercent(pageWidth ?? 90)}%`);
 
 			const textScale = getPref('textScale');
-			if (textScale) setThemeVar('--text-scale', `${textScale}px`);
+			if (textScale && !isNaN(Number(textScale))) setThemeVar('--text-scale', `${normalizeRemScale(Number(textScale), 0.625, 1.5)}rem`);
 		} catch {}
 	}, [storageKeyPrefix]);
 

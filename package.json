@@ -5,7 +5,7 @@
 	},
 	"version": "0.1.0",
 	"type": "module",
-	"description": "Composed React 19 brand, layout, desktop, code, and markdown components for the Xernerx Design System",
+	"description": "Composed React 19 brand, layout, overlay, desktop, code, and markdown components for the Xernerx Design System",
 	"main": "./dist/index.js",
 	"module": "./dist/index.js",
 	"types": "./dist/index.d.ts",
@@ -63,7 +63,9 @@
 	},
 	"dependencies": {
 		"@xernerx/react-providers": "^0.1.0",
-		"@xernerx/react-ui": "^0.1.0"
+		"@xernerx/react-ui": "^0.1.0",
+		"framer-motion": "^14.14.0",
+		"remark-gfm": "^4.0.1"
 	},
 	"peerDependencies": {
 		"lucide-react": ">=0.500.0",
