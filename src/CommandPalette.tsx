@@ -39,6 +39,20 @@ export interface CommandPaletteItem {
 	onSelect?: (item: CommandPaletteItem) => void | string | Promise<void | string>;
 }
 
+export interface CommandPaletteFilter {
+	id: string;
+	label: string;
+	/** Optional leading icon rendered inside the chip */
+	icon?: React.ReactNode;
+	/** Optional query prefix inserted/appended when clicked (e.g. `'site:'`, `'type:'`, `'os:'`). */
+	prefix?: string;
+	/** Optional count badge shown beside the chip label */
+	count?: number;
+	/** Optional explicit active override (defaults to matching `activeFilters` or `prefix` presence in the query). */
+	active?: boolean;
+	disabled?: boolean;
+}
+
 export interface CommandPaletteProps {
 	/** Searchable list of commands */
 	items: readonly CommandPaletteItem[];
@@ -53,6 +67,16 @@ export interface CommandPaletteProps {
 	/** Controlled search query */
 	query?: string;
 	onQueryChange?: (query: string) => void;
+	/** Optional filter chips displayed beneath the search bar (supports both query-prefix quick-inserts and toggleable filters). */
+	filters?: readonly CommandPaletteFilter[];
+	/** Controlled active toggleable filter IDs. */
+	activeFilters?: readonly string[];
+	/** Fired when active toggleable filter IDs change. */
+	onActiveFiltersChange?: (activeIds: string[]) => void;
+	/** Optional callback fired when a filter chip is clicked (return `false` to prevent default prefix insertion / toggling). */
+	onFilterSelect?: (filter: CommandPaletteFilter) => boolean | void;
+	/** Optional custom predicate replacing the default substring/prefix matcher. */
+	filterFn?: (item: CommandPaletteItem, query: string, activeFilterIds: readonly string[]) => boolean;
 	/** Controlled highlighted option index across filtered items */
 	activeIndex?: number;
 	onActiveIndexChange?: (index: number) => void;
@@ -152,11 +176,36 @@ function matchesShortcut(e: KeyboardEvent, combo: string, altMirror: boolean): b
 	return !wantsCtrl && !wantsAlt && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
-function defaultFilter(item: CommandPaletteItem, normalizedQuery: string): boolean {
-	if (!normalizedQuery) return true;
+const CHIP_SHAPES: Record<CommandPaletteShape, string> = {
+	square: 'rounded-none',
+	sharp: 'rounded-[0.0625rem]',
+	soft: 'rounded-[0.25rem]',
+	bevel: 'rounded-[0.375rem] [corner-shape:bevel]',
+	chamfer: 'rounded-[0.375rem] [corner-shape:bevel]',
+	rounded: 'rounded-lg',
+	deep: 'rounded-xl',
+	squircle: 'rounded-[0.75rem] [corner-shape:squircle]',
+	pill: 'rounded-full',
+};
+
+function defaultFilter(item: CommandPaletteItem, normalizedQuery: string, activeFilterIds: readonly string[]): boolean {
 	const kw = Array.isArray(item.keywords) ? item.keywords.join(' ') : (item.keywords ?? '');
 	const haystack = [item.label, item.subtitle ?? '', item.description ?? '', item.group ?? '', kw].join(' ').toLowerCase();
-	return normalizedQuery.split(/\s+/).every((term) => haystack.includes(term));
+
+	if (activeFilterIds.length > 0) {
+		const groupLower = (item.group ?? '').toLowerCase();
+		const kwLower = kw.toLowerCase();
+		const matchesFilter = activeFilterIds.some((id) => {
+			const token = id.toLowerCase();
+			return groupLower === token || groupLower.includes(token) || kwLower.includes(token);
+		});
+		if (!matchesFilter) return false;
+	}
+
+	if (!normalizedQuery) return true;
+	const terms = normalizedQuery.split(/\s+/).filter((term) => term && !/^[a-z0-9_-]+:$/i.test(term));
+	if (terms.length === 0) return true;
+	return terms.every((term) => haystack.includes(term));
 }
 
 function findNextEnabledIndex(items: readonly CommandPaletteItem[], start: number, step: 1 | -1): number {
@@ -181,6 +230,11 @@ export function CommandPalette({
 	showSearch = true,
 	query: controlledQuery,
 	onQueryChange,
+	filters,
+	activeFilters: controlledActiveFilters,
+	onActiveFiltersChange,
+	onFilterSelect,
+	filterFn,
 	activeIndex: controlledActiveIndex,
 	onActiveIndexChange,
 	shortcut = 'Ctrl + K',
@@ -217,6 +271,10 @@ export function CommandPalette({
 	const [internalQuery, setInternalQuery] = useState('');
 	const activeQuery = isQueryControlled ? controlledQuery : internalQuery;
 
+	const isFiltersControlled = controlledActiveFilters !== undefined;
+	const [internalActiveFilters, setInternalActiveFilters] = useState<string[]>([]);
+	const activeFilterIds = isFiltersControlled ? controlledActiveFilters : internalActiveFilters;
+
 	const isIndexControlled = controlledActiveIndex !== undefined;
 	const [internalActiveIndex, setInternalActiveIndex] = useState(0);
 	const rawActiveIndex = isIndexControlled ? controlledActiveIndex : internalActiveIndex;
@@ -229,6 +287,14 @@ export function CommandPalette({
 			onQueryChange?.(next);
 		},
 		[isQueryControlled, onQueryChange]
+	);
+
+	const setActiveFilters = useCallback(
+		(next: string[]) => {
+			if (!isFiltersControlled) setInternalActiveFilters(next);
+			onActiveFiltersChange?.(next);
+		},
+		[isFiltersControlled, onActiveFiltersChange]
 	);
 
 	const setActiveIndex = useCallback(
@@ -274,6 +340,7 @@ export function CommandPalette({
 		if (!isModal) return;
 		if (open) {
 			if (!isQueryControlled) setInternalQuery('');
+			if (!isFiltersControlled) setInternalActiveFilters([]);
 			if (!isIndexControlled) setInternalActiveIndex(0);
 			setInternalStatus('');
 			const timer = window.setTimeout(() => {
@@ -281,13 +348,13 @@ export function CommandPalette({
 			}, 20);
 			return () => window.clearTimeout(timer);
 		}
-	}, [isModal, open, isQueryControlled, isIndexControlled]);
+	}, [isModal, open, isQueryControlled, isFiltersControlled, isIndexControlled]);
 
 	const normalizedQuery = activeQuery.trim().toLowerCase();
 
 	const filteredItems = useMemo(() => {
-		return items.filter((item) => defaultFilter(item, normalizedQuery));
-	}, [items, normalizedQuery]);
+		return items.filter((item) => (filterFn ? filterFn(item, activeQuery, activeFilterIds) : defaultFilter(item, normalizedQuery, activeFilterIds)));
+	}, [items, filterFn, activeQuery, activeFilterIds, normalizedQuery]);
 
 	const groupedSections = useMemo(() => {
 		const groups = new Map<string, Array<{ item: CommandPaletteItem; flatIndex: number }>>();
@@ -383,11 +450,42 @@ export function CommandPalette({
 			}
 			return;
 		}
+		if (e.key === 'Backspace' && !activeQuery && activeFilterIds.length > 0 && (!isFiltersControlled || onActiveFiltersChange)) {
+			setActiveFilters(activeFilterIds.slice(0, -1));
+			setActiveIndex(0);
+			return;
+		}
 		if (e.key === 'Escape' && !isModal) {
 			e.preventDefault();
 			closePalette();
 		}
 	};
+
+	const handleFilterClick = useCallback(
+		(filter: CommandPaletteFilter) => {
+			if (filter.disabled) return;
+			const result = onFilterSelect?.(filter);
+			if (result === false) return;
+
+			if (filter.prefix) {
+				const trimmed = activeQuery.trim();
+				const prefixLower = filter.prefix.toLowerCase();
+				const hasTrailingPrefix = trimmed.toLowerCase().endsWith(prefixLower);
+				const next = hasTrailingPrefix ? `${trimmed}${activeQuery.endsWith(' ') ? ' ' : ''}` : trimmed ? `${trimmed} ${filter.prefix}` : filter.prefix;
+				setQuery(next);
+				setActiveIndex(0);
+				inputRef.current?.focus();
+				return;
+			}
+
+			const exists = activeFilterIds.includes(filter.id);
+			const next = exists ? activeFilterIds.filter((id) => id !== filter.id) : [...activeFilterIds, filter.id];
+			setActiveFilters(next);
+			setActiveIndex(0);
+			inputRef.current?.focus();
+		},
+		[activeFilterIds, activeQuery, onFilterSelect, setActiveFilters, setActiveIndex, setQuery]
+	);
 
 	const activeOptionId = activeIndex >= 0 && filteredItems[activeIndex] ? `${listboxId}-${filteredItems[activeIndex].id}` : undefined;
 	const displayedStatus = statusMessage || internalStatus;
@@ -395,6 +493,8 @@ export function CommandPalette({
 	const itemShapeClass = ITEM_SHAPES[shape];
 	const panelShapeClass = PANEL_SHAPES[shape];
 	const iconShapeClass = ICON_SHAPES[shape];
+	const chipShapeClass = CHIP_SHAPES[shape];
+	const hasAnyFilter = Boolean(activeQuery) || activeFilterIds.length > 0;
 
 	const paletteBody = (
 		<div
@@ -434,7 +534,7 @@ export function CommandPalette({
 						placeholder={placeholder}
 						className="h-9 min-w-0 flex-1 text-sm text-(--text) placeholder:text-(--text-muted)"
 					/>
-					{activeQuery && (
+					{hasAnyFilter && (
 						<Button
 							type="button"
 							variant="secondary"
@@ -445,6 +545,7 @@ export function CommandPalette({
 							aria-label="Clear search"
 							onClick={() => {
 								setQuery('');
+								if (!isFiltersControlled || onActiveFiltersChange) setActiveFilters([]);
 								setActiveIndex(0);
 								inputRef.current?.focus();
 							}}
@@ -466,6 +567,38 @@ export function CommandPalette({
 				</div>
 			)}
 
+			{filters && filters.length > 0 && (
+				<div
+					role="toolbar"
+					aria-label="Command palette filters"
+					data-command-palette-filters=""
+					className={`flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto border-b border-(--border)/10 ${isModal ? 'py-2' : 'px-3.5 py-2'}`}>
+					{filters.map((filter) => {
+						const prefixMatch = Boolean(filter.prefix && normalizedQuery.split(/\s+/).some((term) => term.startsWith(filter.prefix!.toLowerCase())));
+						const isActive = filter.active ?? (filter.prefix ? prefixMatch : activeFilterIds.includes(filter.id));
+						return (
+							<Button
+								key={filter.id}
+								type="button"
+								variant="unstyled"
+								focusRing="inset"
+								aria-pressed={isActive}
+								disabled={filter.disabled}
+								onClick={() => handleFilterClick(filter)}
+								className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 border px-2.5 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${chipShapeClass} ${
+									isActive
+										? 'border-(--accent)/45 bg-(--accent)/15 text-(--accent-readable,var(--accent))'
+										: 'border-(--border)/15 bg-(--background)/55 text-(--text-muted) hover:border-(--accent)/35 hover:text-(--text)'
+								}`}>
+								{filter.icon && <span aria-hidden="true" className="shrink-0">{filter.icon}</span>}
+								<span className="truncate">{filter.label}</span>
+								{filter.count !== undefined && <span className="font-mono text-[0.6875rem] tabular-nums opacity-80">{filter.count}</span>}
+							</Button>
+						);
+					})}
+				</div>
+			)}
+
 			<div
 				id={listboxId}
 				role="listbox"
@@ -479,9 +612,17 @@ export function CommandPalette({
 						ghost
 						size="sm"
 						shape={shape}
-						onClear={activeQuery ? () => setQuery('') : undefined}
-						title={activeQuery ? `No commands for "${activeQuery}"` : 'No commands available'}
-						description={activeQuery ? 'Try a different keyword or clear the search query.' : undefined}
+						onClear={
+							hasAnyFilter
+								? () => {
+										setQuery('');
+										if (!isFiltersControlled || onActiveFiltersChange) setActiveFilters([]);
+										setActiveIndex(0);
+									}
+								: undefined
+						}
+						title={activeQuery ? `No commands for "${activeQuery}"` : activeFilterIds.length > 0 ? 'No commands match active filters' : 'No commands available'}
+						description={hasAnyFilter ? 'Try a different keyword or clear the active filters.' : undefined}
 					/>
 				) : (
 					groupedSections.map((group) => (

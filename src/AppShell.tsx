@@ -24,6 +24,33 @@ export interface AppShellNavItem {
 	shortcut?: string;
 	disabled?: boolean;
 	onClick?: () => void;
+	/** Nested sub-items rendered beneath this item (e.g. servers under `Servers`). Supports arbitrary nesting. */
+	children?: AppShellNavItem[];
+	/** Default expanded state when `children` are present (defaults to `true`). */
+	defaultExpanded?: boolean;
+}
+
+interface FlattenedNavEntry {
+	item: AppShellNavItem;
+	ancestorIds: string[];
+	rootCategory?: string;
+}
+
+function flattenNavItems(items: readonly AppShellNavItem[], ancestorIds: string[] = [], rootCategory?: string): FlattenedNavEntry[] {
+	const result: FlattenedNavEntry[] = [];
+	for (const item of items) {
+		const cat = rootCategory ?? item.category;
+		result.push({ item, ancestorIds, rootCategory: cat });
+		if (item.children && item.children.length > 0) {
+			result.push(...flattenNavItems(item.children, [...ancestorIds, item.id], cat));
+		}
+	}
+	return result;
+}
+
+function hasActiveNavDescendant(item: AppShellNavItem, activeNavId?: string): boolean {
+	if (!activeNavId || !item.children || item.children.length === 0) return false;
+	return item.children.some((child) => child.id === activeNavId || hasActiveNavDescendant(child, activeNavId));
 }
 
 export const XERNERX_INSET_VIEWPORT_STYLE: React.CSSProperties = {
@@ -589,7 +616,12 @@ export function AppShell({
 	const [isMobileViewport, setIsMobileViewport] = useState(false);
 	const [isTabletViewport, setIsTabletViewport] = useState(false);
 	const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+	const [expandedNavItems, setExpandedNavItems] = useState<Record<string, boolean>>({});
 	const sidebarRef = useRef<HTMLElement | null>(null);
+
+	const toggleNavExpanded = useCallback((id: string, defaultExpanded = true) => {
+		setExpandedNavItems((prev) => ({ ...prev, [id]: !(prev[id] ?? defaultExpanded) }));
+	}, []);
 
 	useIsomorphicLayoutEffect(() => {
 		if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -672,27 +704,41 @@ export function AppShell({
 	const stepSidebarNav = useCallback(
 		(direction: -1 | 1) => {
 			if (!hasBuiltInSidebar || !navItems) return;
-			const enabledItems = navItems.filter((item) => !item.disabled);
-			if (enabledItems.length === 0) return;
+			const enabledEntries = flattenNavItems(navItems).filter((entry) => !entry.item.disabled);
+			if (enabledEntries.length === 0) return;
 
-			const currentIdx = activeNavId ? enabledItems.findIndex((item) => item.id === activeNavId) : -1;
+			const currentIdx = activeNavId ? enabledEntries.findIndex((entry) => entry.item.id === activeNavId) : -1;
 			let targetIdx: number;
 			if (currentIdx === -1) {
-				targetIdx = direction === 1 ? 0 : enabledItems.length - 1;
+				targetIdx = direction === 1 ? 0 : enabledEntries.length - 1;
 			} else {
-				targetIdx = (currentIdx + direction + enabledItems.length) % enabledItems.length;
+				targetIdx = (currentIdx + direction + enabledEntries.length) % enabledEntries.length;
 			}
 
-			const target = enabledItems[targetIdx];
-			if (!target) return;
+			const targetEntry = enabledEntries[targetIdx];
+			if (!targetEntry) return;
+			const { item: target, ancestorIds, rootCategory } = targetEntry;
 
 			const runStep = () => {
-				if (target.category) {
+				if (rootCategory) {
 					setCollapsedCategories((prev) => {
-						if (!prev[target.category!]) return prev;
-						const next = { ...prev, [target.category!]: false };
+						if (!prev[rootCategory]) return prev;
+						const next = { ...prev, [rootCategory]: false };
 						writeCollapsedCategories(next);
 						return next;
+					});
+				}
+				if (ancestorIds.length > 0) {
+					setExpandedNavItems((prev) => {
+						let changed = false;
+						const next = { ...prev };
+						for (const id of ancestorIds) {
+							if (next[id] !== true) {
+								next[id] = true;
+								changed = true;
+							}
+						}
+						return changed ? next : prev;
 					});
 				}
 
@@ -907,20 +953,22 @@ export function AppShell({
 				footer={typeof sidebarFooter === 'function' ? sidebarFooter({ isCollapsed }) : sidebarFooter}
 			>
 				{(() => {
-					const enabledNavIds = navItems!.filter((n) => !n.disabled).map((n) => n.id);
+					const enabledNavIds = flattenNavItems(navItems!).filter((entry) => !entry.item.disabled).map((entry) => entry.item.id);
 					const activeEnabledIdx = activeNavId ? enabledNavIds.indexOf(activeNavId) : -1;
 					const prevNavId = activeEnabledIdx >= 0 && enabledNavIds.length > 1 ? enabledNavIds[(activeEnabledIdx - 1 + enabledNavIds.length) % enabledNavIds.length] : null;
 					const nextNavId = activeEnabledIdx >= 0 && enabledNavIds.length > 1 ? enabledNavIds[(activeEnabledIdx + 1) % enabledNavIds.length] : null;
 					const showAltSidebarHints = Boolean(shortcutsCtx?.activeModifier === 'alt' && preferences.showShortcutHints);
 
-					return navItems!.map((item, idx) => {
+					const renderNavItem = (item: AppShellNavItem, depth = 0): React.ReactNode => {
 						const Icon = item.icon;
 						const active = activeNavId === item.id;
-						const prevItem = idx > 0 ? navItems![idx - 1] : null;
-						const showCategory = Boolean(item.category) && item.category !== prevItem?.category;
-						const isCategoryFolded = Boolean(collapsibleCategories && !isCollapsed && item.category && collapsedCategories[item.category]);
+						const hasChildren = Boolean(item.children && item.children.length > 0);
+						const defaultExpanded = item.defaultExpanded ?? true;
+						const isExpanded = hasChildren ? (expandedNavItems[item.id] ?? defaultExpanded) : false;
+						const childActive = hasChildren && hasActiveNavDescendant(item, activeNavId);
 						const shortcutHint = item.shortcut;
 						const stepArrowHint = showAltSidebarHints && !item.disabled ? (item.id === prevNavId ? '↑' : item.id === nextNavId ? '↓' : null) : null;
+						const showInlineChevron = hasChildren && !isCollapsed;
 
 						const badgeNode =
 							item.badge !== undefined && item.badge !== null ? (
@@ -950,9 +998,9 @@ export function AppShell({
 										style={gradient ? { backgroundImage: 'var(--accent-gradient)' } : undefined}
 									/>
 								)}
-								{Icon && <Icon size={16} strokeWidth={2} className={`shrink-0 transition-transform group-hover:scale-110 ${active ? 'text-(--accent)' : ''}`} />}
+								{Icon && <Icon size={depth > 0 ? 14 : 16} strokeWidth={2} className={`shrink-0 transition-transform group-hover:scale-110 ${active || (isCollapsed && childActive) ? 'text-(--accent)' : ''}`} />}
 								{!isCollapsed && (
-									<span title={item.label} className="min-w-0 flex-1 truncate text-[0.875rem]">
+									<span title={item.label} className={`min-w-0 flex-1 truncate ${depth > 0 ? 'text-[0.8125rem]' : 'text-[0.875rem]'}`}>
 										{item.label}
 									</span>
 								)}
@@ -981,13 +1029,19 @@ export function AppShell({
 							</>
 						);
 
-						const itemClasses = `group relative flex w-full min-w-0 items-center text-left transition-all duration-200 ${NAV_ITEM_SHAPES[shape]} ${
-							item.disabled
-								? 'pointer-events-none cursor-not-allowed opacity-40 text-(--text-muted)'
-								: active
-									? 'cursor-pointer bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs'
-									: 'cursor-pointer font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)'
-						} ${isCollapsed ? 'justify-center px-0 py-2.5' : 'justify-start gap-2.5 px-3 py-2.5'}`;
+						const rowToneClasses = item.disabled
+							? 'pointer-events-none cursor-not-allowed opacity-40 text-(--text-muted)'
+							: active
+								? 'bg-(--active-accent)/50 font-semibold text-(--text) shadow-xs'
+								: isCollapsed && childActive
+									? 'bg-(--active-accent)/28 font-semibold text-(--text)'
+									: 'font-medium text-(--text-muted) hover:bg-(--foreground)/35 hover:text-(--text)';
+
+						const itemClasses = showInlineChevron
+							? `relative flex min-w-0 flex-1 items-center text-left transition-all duration-200 ${NAV_ITEM_SHAPES[shape]} ${item.disabled ? 'pointer-events-none cursor-not-allowed' : 'cursor-pointer'} ${depth > 0 ? 'justify-start gap-2 px-2.5 py-1.5' : 'justify-start gap-2.5 px-3 py-2.5'}`
+							: `group relative flex w-full min-w-0 items-center text-left transition-all duration-200 ${NAV_ITEM_SHAPES[shape]} ${rowToneClasses} ${
+									isCollapsed ? 'justify-center px-0 py-2.5' : depth > 0 ? 'justify-start gap-2 px-2.5 py-1.5' : 'justify-start gap-2.5 px-3 py-2.5'
+								} ${item.disabled ? '' : 'cursor-pointer'}`;
 
 						const handleActivateNav = (e?: React.MouseEvent) => {
 							if (item.disabled) {
@@ -1042,13 +1096,50 @@ export function AppShell({
 							</Button>
 						);
 
-						const renderedItem = isCollapsed ? (
+						const wrappedNav = showInlineChevron ? (
+							<div className={`group relative flex w-full min-w-0 items-center transition-all duration-200 ${NAV_ITEM_SHAPES[shape]} ${rowToneClasses}`}>
+								{navElement}
+								<Button
+									variant="unstyled"
+									focusRing="inset"
+									type="button"
+									aria-expanded={isExpanded}
+									aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${item.label}`}
+									onClick={() => toggleNavExpanded(item.id, defaultExpanded)}
+									className={`mr-1 flex h-7 w-7 shrink-0 items-center justify-center text-(--text-muted) transition-colors hover:bg-(--foreground)/40 hover:text-(--text) ${TOGGLE_BTN_SHAPES[shape]}`}
+								>
+									<ChevronDown className={`h-3.5 w-3.5 transition-transform duration-200 ${isExpanded ? '' : '-rotate-90'}`} aria-hidden="true" />
+								</Button>
+							</div>
+						) : isCollapsed ? (
 							<Tooltip content={item.label} shortcut={shortcutHint} position={isRightAligned ? 'left' : 'right'} shape={shape} className="w-full">
 								{navElement}
 							</Tooltip>
 						) : (
 							navElement
 						);
+
+						return (
+							<Fragment key={item.id}>
+								{wrappedNav}
+								{hasChildren && !isCollapsed && isExpanded && (
+									<div
+										role="group"
+										aria-label={item.label}
+										data-xrx-nav-children={item.id}
+										className={`mt-0.5 flex flex-col gap-0.5 border-(--border)/12 ${isRightAligned ? 'mr-4 border-r pr-2' : 'ml-4 border-l pl-2'}`}
+									>
+										{item.children!.map((child) => renderNavItem(child, depth + 1))}
+									</div>
+								)}
+							</Fragment>
+						);
+					};
+
+					return navItems!.map((item, idx) => {
+						const prevItem = idx > 0 ? navItems![idx - 1] : null;
+						const showCategory = Boolean(item.category) && item.category !== prevItem?.category;
+						const isCategoryFolded = Boolean(collapsibleCategories && !isCollapsed && item.category && collapsedCategories[item.category]);
 
 						return (
 							<Fragment key={item.id}>
@@ -1077,7 +1168,7 @@ export function AppShell({
 									</div>
 								)}
 
-								{!isCategoryFolded && renderedItem}
+								{!isCategoryFolded && renderNavItem(item, 0)}
 							</Fragment>
 						);
 					});

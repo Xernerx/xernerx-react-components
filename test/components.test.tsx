@@ -1472,4 +1472,134 @@ describe('@xernerx/react-components', () => {
 		expect(nav.className).toContain('rounded-full');
 		expect(screen.getByRole('button', { name: 'Home' }).className).toContain('rounded-full');
 	});
+
+	it('renders nested AppShell sidebar children with sibling expand toggle, defaultExpanded, and keyboard traversal', () => {
+		const onSelectNav = vi.fn();
+
+		render(
+			<AppShell
+				activeNavId="overview"
+				onSelectNav={onSelectNav}
+				navItems={[
+					{ id: 'overview', label: 'Overview', category: 'Main' },
+					{
+						id: 'servers',
+						label: 'Servers',
+						category: 'Main',
+						children: [
+							{ id: 'srv-three', label: 'THREE-DUMMI' },
+							{ id: 'srv-lynx', label: 'LYNX' },
+						],
+					},
+					{
+						id: 'archived',
+						label: 'Archived',
+						category: 'Main',
+						defaultExpanded: false,
+						children: [{ id: 'srv-old', label: 'OLD-NODE' }],
+					},
+				]}
+			>
+				<div>Content</div>
+			</AppShell>
+		);
+
+		// Default expanded shows children under Servers with no nested buttons
+		const serversBtn = screen.getByRole('button', { name: 'Servers' });
+		const collapseBtn = screen.getByRole('button', { name: 'Collapse Servers' });
+		expect(serversBtn.querySelector('button')).toBeNull();
+		expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+		expect(screen.getByRole('button', { name: 'THREE-DUMMI' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'LYNX' })).toBeInTheDocument();
+
+		// defaultExpanded=false keeps Archived folded initially
+		expect(screen.queryByRole('button', { name: 'OLD-NODE' })).not.toBeInTheDocument();
+
+		// Clicking Collapse hides children cleanly
+		fireEvent.click(collapseBtn);
+		expect(screen.queryByRole('button', { name: 'THREE-DUMMI' })).not.toBeInTheDocument();
+
+		// Alt+ArrowDown from Overview goes to Servers, then into THREE-DUMMI after unfolding
+		fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
+		expect(onSelectNav).toHaveBeenLastCalledWith('servers');
+	});
+
+	it('auto-expands collapsed parent item when stepping into a nested child with Alt+ArrowDown', () => {
+		const onSelectNav = vi.fn();
+		render(
+			<AppShell
+				activeNavId="archived"
+				onSelectNav={onSelectNav}
+				navItems={[
+					{
+						id: 'archived',
+						label: 'Archived',
+						defaultExpanded: false,
+						children: [{ id: 'srv-old', label: 'OLD-NODE' }],
+					},
+				]}
+			>
+				<div>Content</div>
+			</AppShell>
+		);
+
+		expect(screen.queryByRole('button', { name: 'OLD-NODE' })).not.toBeInTheDocument();
+		fireEvent.keyDown(window, { key: 'ArrowDown', altKey: true });
+		expect(onSelectNav).toHaveBeenCalledWith('srv-old');
+		expect(screen.getByRole('button', { name: 'OLD-NODE' })).toBeInTheDocument();
+	});
+
+	it('supports generic CommandPalette filter chips for query prefixes, toggle filters, Backspace pop, and onFilterSelect cancellation', () => {
+		const onFilterSelect = vi.fn((filter: { id: string }) => {
+			if (filter.id === 'blocked') return false;
+		});
+
+		render(
+			<CommandPalette
+				variant="inline"
+				open
+				onFilterSelect={onFilterSelect}
+				filters={[
+					{ id: 'site-prefix', label: 'site:', prefix: 'site:' },
+					{ id: 'servers', label: 'Servers', count: 2 },
+					{ id: 'blocked', label: 'Blocked' },
+				]}
+				items={[
+					{ id: 's1', label: 'THREE-DUMMI', group: 'Servers', keywords: ['site:home', 'os:windows'] },
+					{ id: 's2', label: 'LYNX', group: 'Servers', keywords: ['site:lab', 'os:linux'] },
+					{ id: 'a1', label: 'Settings', group: 'System', keywords: ['preferences'] },
+				]}
+			/>
+		);
+
+		// Toggle chip filters items by group/keywords
+		const serversChip = screen.getByRole('button', { name: /Servers/i });
+		fireEvent.click(serversChip);
+		expect(serversChip).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('option', { name: /THREE-DUMMI/i })).toBeInTheDocument();
+		expect(screen.queryByRole('option', { name: /Settings/i })).not.toBeInTheDocument();
+
+		// Backspace on empty search pops active toggle filter
+		const input = screen.getByRole('combobox');
+		fireEvent.keyDown(input, { key: 'Backspace' });
+		expect(serversChip).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.getByRole('option', { name: /Settings/i })).toBeInTheDocument();
+
+		// Prefix chip inserts prefix without hiding results for empty trailing 'site:'
+		const prefixChip = screen.getByRole('button', { name: 'site:' });
+		fireEvent.click(prefixChip);
+		expect(input).toHaveValue('site:');
+		expect(prefixChip).toHaveAttribute('aria-pressed', 'true');
+		expect(screen.getByRole('option', { name: /THREE-DUMMI/i })).toBeInTheDocument();
+
+		// Completing prefix narrows matches accurately
+		fireEvent.change(input, { target: { value: 'site:lab' } });
+		expect(screen.getByRole('option', { name: /LYNX/i })).toBeInTheDocument();
+		expect(screen.queryByRole('option', { name: /THREE-DUMMI/i })).not.toBeInTheDocument();
+
+		// onFilterSelect returning false prevents toggling
+		const blockedChip = screen.getByRole('button', { name: 'Blocked' });
+		fireEvent.click(blockedChip);
+		expect(blockedChip).toHaveAttribute('aria-pressed', 'false');
+	});
 });
