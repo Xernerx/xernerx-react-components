@@ -22,6 +22,7 @@ import {
 	Graph,
 	HeaderRefreshButton,
 	HeaderShell,
+	HeaderWindowControls,
 	Hero,
 	LoadingState,
 	Modal,
@@ -1601,5 +1602,163 @@ describe('@xernerx/react-components', () => {
 		const blockedChip = screen.getByRole('button', { name: 'Blocked' });
 		fireEvent.click(blockedChip);
 		expect(blockedChip).toHaveAttribute('aria-pressed', 'false');
+	});
+
+	it('renders all 14 new HeaderWindowControls styles, alignment="vertical", collapsible dot expand, and all 10 opt-in actions', () => {
+		const styles = ['chamfer', 'led', 'tab', 'keycap', 'slanted', 'hex', 'cli', 'notch', 'inline', 'chip', 'endcap', 'corner-notch', 'split'] as const;
+		for (const style of styles) {
+			const { container, unmount } = render(<HeaderWindowControls isApp effectiveControls={style} />);
+			const root = container.querySelector(`[data-window-controls="${style}"]`);
+			expect(root).not.toBeNull();
+			expect(screen.getByRole('button', { name: 'Minimize' })).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'Maximize' })).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
+			if (style === 'chamfer' || style === 'hex') {
+				expect(root?.querySelectorAll('polygon').length).toBeGreaterThanOrEqual(style === 'hex' ? 6 : 3);
+			}
+			if (style === 'slanted') {
+				expect(screen.getByRole('button', { name: 'Close' }).className).toContain('-skew-x-12');
+			}
+			if (style === 'cli') {
+				expect(root?.textContent).toContain('[_]');
+				expect(root?.textContent).toContain('[#]');
+			}
+			if (style === 'notch') {
+				expect(root?.querySelectorAll('path').length).toBeGreaterThanOrEqual(1);
+			}
+			unmount();
+		}
+
+		// alignment="vertical" stacks any style in reverse order (Close at top)
+		for (const style of ['tab', 'chip', 'endcap', 'led', 'notch', 'circle', 'corner-notch', 'split'] as const) {
+			const { container, unmount } = render(<HeaderWindowControls isApp effectiveControls={style} alignment="vertical" />);
+			const root = container.querySelector(`[data-window-controls="${style}"]`) as HTMLElement;
+			expect(root).toHaveAttribute('data-alignment', 'vertical');
+			const targetClass = style === 'notch' ? (root.querySelector('div')?.className ?? '') : root.className;
+			expect(targetClass).toContain('flex-col-reverse');
+			unmount();
+		}
+
+		// Unpinned Pin icon must stay hidden (opacity-0, no leaked opacity-85) in proximity-reveal style (led)
+		const proximityTest = render(<HeaderWindowControls isApp showPin effectiveControls="led" />);
+		const pinSvg = screen.getByRole('button', { name: 'Pin window on top' }).querySelector('svg');
+		expect(pinSvg?.getAttribute('class') ?? '').toContain('opacity-0');
+		expect(pinSvg?.getAttribute('class') ?? '').not.toContain('opacity-85');
+		proximityTest.unmount();
+
+		// collapsible="ribbon" collapses any style into hairline dashes and expands in place on hover/focus/click
+		const ribbonTest = render(<HeaderWindowControls isApp collapsible="ribbon" showDock effectiveControls="circle" />);
+		const ribbonWrapper = ribbonTest.container.querySelector('[data-window-controls-collapsible]') as HTMLElement;
+		expect(ribbonWrapper).toHaveAttribute('data-collapsible-variant', 'ribbon');
+		expect(ribbonWrapper).toHaveAttribute('data-expanded', 'false');
+		const ribbonNode = screen.getByRole('button', { name: 'Expand window controls' });
+		expect(ribbonNode.querySelectorAll('span[aria-hidden="true"]').length).toBe(4);
+		fireEvent.mouseEnter(ribbonWrapper);
+		expect(ribbonWrapper).toHaveAttribute('data-expanded', 'true');
+		fireEvent.keyDown(ribbonWrapper, { key: 'Escape' });
+		expect(ribbonWrapper).toHaveAttribute('data-expanded', 'false');
+		ribbonTest.unmount();
+
+		// AppShell defaults windowControlsCollapsible to 'ribbon' when window.electron is present
+		const origElectron = (window as unknown as { electron?: unknown }).electron;
+		(window as unknown as { electron?: unknown }).electron = { isXernerxDesktop: true, minimize: vi.fn(), maximize: vi.fn(), close: vi.fn() };
+		try {
+			const shellTest = render(
+				<AppShell headerRight={<button type="button">Search</button>}>
+					<div>Body</div>
+				</AppShell>
+			);
+			const shellCollapsible = shellTest.container.querySelector('[data-window-controls-collapsible]') as HTMLElement;
+			expect(shellCollapsible).toHaveAttribute('data-collapsible-variant', 'ribbon');
+			shellTest.unmount();
+		} finally {
+			(window as unknown as { electron?: unknown }).electron = origElectron;
+		}
+
+		// showDock exposes the quick snap/dock button in previews and cycles states without Electron bridge
+		const dockTest = render(<HeaderWindowControls isApp showDock effectiveControls="tab" align="right" />);
+		const dockBtn = screen.getByRole('button', { name: 'Dock window' });
+		expect(dockBtn).toBeInTheDocument();
+		expect(dockBtn.className).toContain('rounded-bl-[0.7rem]');
+		fireEvent.click(dockBtn);
+		expect(dockBtn.className).toContain('text-(--accent)');
+		dockTest.unmount();
+
+		// collapsible collapses any style into a single micro-dot node; hover+click pins cleanly without toggling shut
+		const { container, unmount } = render(<HeaderWindowControls isApp collapsible effectiveControls="cli" />);
+		const wrapper = container.querySelector('[data-window-controls-collapsible]') as HTMLElement;
+		expect(wrapper).toHaveAttribute('data-expanded', 'false');
+		const node = screen.getByRole('button', { name: 'Expand window controls' });
+		expect(node).toHaveAttribute('aria-expanded', 'false');
+		fireEvent.mouseEnter(wrapper);
+		expect(wrapper).toHaveAttribute('data-expanded', 'true');
+		fireEvent.click(node);
+		fireEvent.mouseLeave(wrapper);
+		expect(wrapper).toHaveAttribute('data-expanded', 'true');
+		expect(screen.getByRole('button', { name: 'Collapse window controls' })).toHaveAttribute('aria-expanded', 'true');
+		fireEvent.keyDown(wrapper, { key: 'Escape' });
+		expect(wrapper).toHaveAttribute('data-expanded', 'false');
+		unmount();
+
+		// All 10 optional utility actions + Snap Layout picker
+		const onPinChange = vi.fn();
+		const onOpacityChange = vi.fn();
+		const onShadeChange = vi.fn();
+		const onFullscreenChange = vi.fn();
+		const onSnapChange = vi.fn();
+		const onPopoutChange = vi.fn();
+		const onMoveDisplay = vi.fn();
+		const onDuplicate = vi.fn();
+		const onReload = vi.fn();
+		const onMuteChange = vi.fn();
+		render(
+			<HeaderWindowControls
+				isApp
+				effectiveControls="chip"
+				showPin
+				showOpacity
+				showShade
+				showFullscreen
+				showDock
+				showSnapLayout
+				showPopout
+				showMoveDisplay
+				showDuplicate
+				showReload
+				showMute
+				onPinChange={onPinChange}
+				onOpacityChange={onOpacityChange}
+				onShadeChange={onShadeChange}
+				onFullscreenChange={onFullscreenChange}
+				onSnapChange={onSnapChange}
+				onPopoutChange={onPopoutChange}
+				onMoveDisplay={onMoveDisplay}
+				onDuplicate={onDuplicate}
+				onReload={onReload}
+				onMuteChange={onMuteChange}
+			/>
+		);
+		fireEvent.click(screen.getByRole('button', { name: 'Pin window on top' }));
+		expect(onPinChange).toHaveBeenCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Toggle ghost opacity' }));
+		expect(onOpacityChange).toHaveBeenCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Roll up window' }));
+		expect(onShadeChange).toHaveBeenCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Enter fullscreen' }));
+		expect(onFullscreenChange).toHaveBeenCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Pop out mini window' }));
+		expect(onPopoutChange).toHaveBeenCalledWith(true);
+		fireEvent.click(screen.getByRole('button', { name: 'Move to next display' }));
+		expect(onMoveDisplay).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole('button', { name: 'Duplicate window' }));
+		expect(onDuplicate).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole('button', { name: 'Reload window' }));
+		expect(onReload).toHaveBeenCalledTimes(1);
+		fireEvent.click(screen.getByRole('button', { name: 'Mute notifications' }));
+		expect(onMuteChange).toHaveBeenCalledWith(true);
+		fireEvent.mouseEnter(screen.getByRole('button', { name: 'Maximize' }));
+		expect(screen.getByRole('menu', { name: 'Snap layouts' })).toBeInTheDocument();
+		fireEvent.click(screen.getByRole('menuitem', { name: 'Snap left half' }));
+		expect(onSnapChange).toHaveBeenCalledWith('left');
 	});
 });

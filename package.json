@@ -3,7 +3,7 @@
 	"publishConfig": {
 		"access": "public"
 	},
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"type": "module",
 	"description": "Composed React 19 brand, layout, overlay, desktop, code, and markdown components for the Xernerx Design System",
 	"main": "./dist/index.js",
@@ -62,7 +62,7 @@
 		"node": ">=24"
 	},
 	"dependencies": {
-		"@xernerx/react-providers": "^0.1.0",
+		"@xernerx/react-providers": "^0.1.2",
 		"@xernerx/react-ui": "^0.1.0",
 		"framer-motion": "^14.14.0",
 		"remark-gfm": "^4.0.1"

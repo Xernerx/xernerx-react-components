@@ -8,7 +8,7 @@ import React, { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef
 import { ShortcutKeycap, useEffectiveAlignment, useSafeDirtyState, useSafeShortcuts, useSafeSidebar, useSafeTheme, useShortcut, type XernerxGlow } from '@xernerx/react-providers';
 import { Badge, Button, Divider, Kbd, ScrollArea, Tooltip, resolveXernerxAnimation, type XernerxAnimation } from '@xernerx/react-ui';
 import { FooterShell } from './FooterShell';
-import { HeaderWindowControls, useWindowControlsStyle } from './HeaderWindowControls';
+import { HeaderWindowControls, useWindowControlsStyle, type WindowControlsCollapsible } from './HeaderWindowControls';
 import { ReadingProgressBar } from './ReadingProgressBar';
 import { XernerxBanner } from './XernerxLogo';
 
@@ -200,6 +200,7 @@ export interface HeaderShellProps extends React.HTMLAttributes<HTMLElement> {
 	left?: React.ReactNode;
 	center?: React.ReactNode;
 	right?: React.ReactNode;
+	overlay?: React.ReactNode;
 	accentStripe?: boolean;
 	/** Use var(--accent-gradient) on the top accent stripe */
 	gradient?: boolean;
@@ -212,7 +213,7 @@ export interface HeaderShellProps extends React.HTMLAttributes<HTMLElement> {
 	leftClassName?: string;
 }
 
-export function HeaderShell({ left, center, right, accentStripe = true, gradient = false, animate = false, glow = false, rightAligned, leftClassName = '', className = '', style, ...props }: HeaderShellProps) {
+export function HeaderShell({ left, center, right, overlay, accentStripe = true, gradient = false, animate = false, glow = false, rightAligned, leftClassName = '', className = '', style, ...props }: HeaderShellProps) {
 	const { isRightAligned: themeRightAligned } = useEffectiveAlignment();
 	const { animate: themeAnimate, glow: themeGlow, gradientsEnabled } = useSafeTheme();
 	const isRightAligned = rightAligned ?? themeRightAligned;
@@ -245,6 +246,7 @@ export function HeaderShell({ left, center, right, accentStripe = true, gradient
 				<div className={`flex min-w-0 shrink-0 items-center ${leftClassName || 'gap-3'} ${isRightAligned ? 'flex-row-reverse' : ''}`.trim()}>{left}</div>
 				{center && <div className="flex min-w-0 flex-1 items-center justify-center">{center}</div>}
 				<div className={`flex shrink-0 items-center gap-2 ${isRightAligned ? 'flex-row-reverse' : ''}`}>{right}</div>
+				{overlay}
 			</header>
 		</div>
 	);
@@ -537,6 +539,8 @@ export interface AppShellProps {
 	collapsibleCategories?: boolean;
 	/** Show Electron window controls in the default Header when running inside Electron (or forced) */
 	showWindowControls?: boolean;
+	/** Collapse window controls inside the default Header into a micro-dot (`true` / `'dot'`, expands inline) or top-edge hairline ribbon (`'ribbon'`, default; overlays `headerRight` inside the header). */
+	windowControlsCollapsible?: WindowControlsCollapsible;
 	/** Navigation items rendered inside the built-in Xernerx Sidebar */
 	navItems?: AppShellNavItem[];
 	/** Active navigation item ID */
@@ -583,6 +587,7 @@ export function AppShell({
 	insetGlow = true,
 	collapsibleCategories = false,
 	showWindowControls = true,
+	windowControlsCollapsible = 'ribbon',
 	navItems,
 	activeNavId,
 	onSelectNav,
@@ -925,8 +930,17 @@ export function AppShell({
 				right={
 					<>
 						{headerRight}
-						{showWindowControls && <HeaderWindowControls effectiveControls={effectiveControls} />}
+						{showWindowControls && !(windowControlsCollapsible === 'ribbon' && headerRight) && (
+							<HeaderWindowControls effectiveControls={effectiveControls} collapsible={windowControlsCollapsible} />
+						)}
 					</>
+				}
+				overlay={
+					showWindowControls && windowControlsCollapsible === 'ribbon' && headerRight ? (
+						<div className={`pointer-events-none absolute top-0.5 z-40 ${isRightAligned ? 'left-4' : 'right-4'}`}>
+							<HeaderWindowControls effectiveControls={effectiveControls} collapsible="ribbon" overlay />
+						</div>
+					) : undefined
 				}
 			/>
 		);
