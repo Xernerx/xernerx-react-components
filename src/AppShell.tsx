@@ -8,7 +8,7 @@ import React, { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef
 import { ShortcutKeycap, useEffectiveAlignment, useSafeDirtyState, useSafeShortcuts, useSafeSidebar, useSafeTheme, useShortcut, type XernerxGlow } from '@xernerx/react-providers';
 import { Badge, Button, Divider, Kbd, ScrollArea, Tooltip, resolveXernerxAnimation, type XernerxAnimation } from '@xernerx/react-ui';
 import { FooterShell } from './FooterShell';
-import { HeaderWindowControls, useWindowControlsStyle, type WindowControlsCollapsible } from './HeaderWindowControls';
+import { HeaderWindowControls, useWindowControlsStyle, type ElectronWindowBridge, type WindowControlsCollapsible } from './HeaderWindowControls';
 import { ReadingProgressBar } from './ReadingProgressBar';
 import { XernerxBanner } from './XernerxLogo';
 
@@ -541,6 +541,8 @@ export interface AppShellProps {
 	showWindowControls?: boolean;
 	/** Collapse window controls inside the default Header into a micro-dot (`true` / `'dot'`, expands inline) or top-edge hairline ribbon (`'ribbon'`, default; overlays `headerRight` inside the header). */
 	windowControlsCollapsible?: WindowControlsCollapsible;
+	/** Optional custom Electron window bridge forwarded to `<HeaderWindowControls>` (overrides `window.electron`). */
+	windowControlsBridge?: ElectronWindowBridge;
 	/** Navigation items rendered inside the built-in Xernerx Sidebar */
 	navItems?: AppShellNavItem[];
 	/** Active navigation item ID */
@@ -588,6 +590,7 @@ export function AppShell({
 	collapsibleCategories = false,
 	showWindowControls = true,
 	windowControlsCollapsible = 'ribbon',
+	windowControlsBridge,
 	navItems,
 	activeNavId,
 	onSelectNav,
@@ -610,7 +613,7 @@ export function AppShell({
 	const dirtyStateCtx = useSafeDirtyState();
 	const { preferences, shape: themeShape } = useSafeTheme();
 	const { isRightAligned } = useEffectiveAlignment();
-	const { effectiveControls } = useWindowControlsStyle();
+	const { effectiveControls } = useWindowControlsStyle(windowControlsBridge);
 
 	const resolvedShapeInput = explicitShape ?? themeShape;
 	const shape: AppShellShape = resolvedShapeInput && VALID_SHAPES.has(resolvedShapeInput) ? resolvedShapeInput : 'squircle';
@@ -931,14 +934,14 @@ export function AppShell({
 					<>
 						{headerRight}
 						{showWindowControls && !(windowControlsCollapsible === 'ribbon' && headerRight) && (
-							<HeaderWindowControls effectiveControls={effectiveControls} collapsible={windowControlsCollapsible} />
+							<HeaderWindowControls effectiveControls={effectiveControls} collapsible={windowControlsCollapsible} bridge={windowControlsBridge} />
 						)}
 					</>
 				}
 				overlay={
 					showWindowControls && windowControlsCollapsible === 'ribbon' && headerRight ? (
 						<div className={`pointer-events-none absolute top-0.5 z-40 ${isRightAligned ? 'left-4' : 'right-4'}`}>
-							<HeaderWindowControls effectiveControls={effectiveControls} collapsible="ribbon" overlay />
+							<HeaderWindowControls effectiveControls={effectiveControls} collapsible="ribbon" overlay bridge={windowControlsBridge} />
 						</div>
 					) : undefined
 				}

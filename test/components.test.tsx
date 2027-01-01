@@ -1027,6 +1027,53 @@ describe('@xernerx/react-components', () => {
 		}
 	});
 
+	it('ignores transient scrollWidth overshoot from active tab indicators when measuring Tabs collapse width', () => {
+		const origClientWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+		const origScrollWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollWidth');
+		const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+
+		Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+			configurable: true,
+			get() {
+				return 960;
+			},
+		});
+		// Simulate Framer Motion layoutId overshoot inflating tablist.scrollWidth beyond clientWidth
+		Object.defineProperty(HTMLElement.prototype, 'scrollWidth', {
+			configurable: true,
+			get() {
+				return this.getAttribute('role') === 'tablist' ? 1020 : 960;
+			},
+		});
+		HTMLElement.prototype.getBoundingClientRect = function () {
+			if (this.tagName === 'SPAN') {
+				return { width: 80, height: 16, top: 0, left: 0, right: 80, bottom: 16, x: 0, y: 0, toJSON: () => {} } as DOMRect;
+			}
+			return origGetRect.call(this);
+		};
+
+		try {
+			const { container } = render(
+				<Tabs
+					activeTab="docs"
+					onChange={() => {}}
+					tabs={[
+						{ id: 'showcase', label: 'Showcase' },
+						{ id: 'playground', label: 'Playground' },
+						{ id: 'docs', label: 'Documentation' },
+					]}
+				/>
+			);
+
+			expect(container.querySelector('[data-xrx-tabs-collapsed="true"]')).not.toBeInTheDocument();
+			expect(screen.getByRole('tablist')).toBeInTheDocument();
+		} finally {
+			HTMLElement.prototype.getBoundingClientRect = origGetRect;
+			if (origClientWidth) Object.defineProperty(HTMLElement.prototype, 'clientWidth', origClientWidth);
+			if (origScrollWidth) Object.defineProperty(HTMLElement.prototype, 'scrollWidth', origScrollWidth);
+		}
+	});
+
 	it('renders inline diagnostics on CodeBlock tabs, gutter lines, and offending tokens', () => {
 		const { container } = render(
 			<CodeBlock
@@ -1658,6 +1705,36 @@ describe('@xernerx/react-components', () => {
 		fireEvent.keyDown(ribbonWrapper, { key: 'Escape' });
 		expect(ribbonWrapper).toHaveAttribute('data-expanded', 'false');
 		ribbonTest.unmount();
+
+		// Universal custom Electron bridge prop (works without window.electron) + onMaximizedChange subscription
+		const customMinimize = vi.fn();
+		const customClose = vi.fn();
+		let emitMax: ((max: boolean) => void) | undefined;
+		const customBridge = {
+			isXernerxDesktop: true,
+			minimize: customMinimize,
+			close: customClose,
+			isMaximized: async () => false,
+			onMaximizedChange: (cb: (max: boolean) => void) => {
+				emitMax = cb;
+				return () => {
+					emitMax = undefined;
+				};
+			},
+		};
+		const origElectronForBridge = (window as unknown as { electron?: unknown }).electron;
+		delete (window as unknown as { electron?: unknown }).electron;
+		try {
+			const bridgeTest = render(<HeaderWindowControls bridge={customBridge} />);
+			fireEvent.click(screen.getByRole('button', { name: 'Minimize' }));
+			expect(customMinimize).toHaveBeenCalledTimes(1);
+			fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+			expect(customClose).toHaveBeenCalledTimes(1);
+			expect(emitMax).toBeTypeOf('function');
+			bridgeTest.unmount();
+		} finally {
+			(window as unknown as { electron?: unknown }).electron = origElectronForBridge;
+		}
 
 		// AppShell defaults windowControlsCollapsible to 'ribbon' when window.electron is present
 		const origElectron = (window as unknown as { electron?: unknown }).electron;

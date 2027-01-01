@@ -4,20 +4,23 @@
 
 import { useEffect } from 'react';
 import { THEME_INIT_SCRIPT, normalizeRemScale, parsePageWidthPercent } from '@xernerx/react-providers';
+import { resolveElectronBridge, type ElectronWindowBridge } from './HeaderWindowControls';
 
 export { THEME_INIT_SCRIPT };
 
 export interface ThemeScriptProps {
 	storageKeyPrefix?: string;
+	/** Optional custom Electron window bridge overriding `window.electron`. */
+	bridge?: ElectronWindowBridge;
 }
 
 /**
  * Hydrates stored theme, accent, zoom, gap, page width, and Electron class on <html>.
  */
-export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps) {
+export function ThemeScript({ storageKeyPrefix = 'xernerx_', bridge: customBridge }: ThemeScriptProps) {
 	useEffect(() => {
 		try {
-			const bridge = (window as unknown as { electron?: { isXernerxDesktop?: boolean; minimize?: unknown; close?: unknown } }).electron;
+			const bridge = resolveElectronBridge(customBridge);
 			const isXernerxElectron = Boolean(bridge && (bridge.isXernerxDesktop || typeof bridge.minimize === 'function' || typeof bridge.close === 'function'));
 			document.documentElement.classList.toggle('is-electron', isXernerxElectron);
 
@@ -64,7 +67,7 @@ export function ThemeScript({ storageKeyPrefix = 'xernerx_' }: ThemeScriptProps)
 			const textScale = getPref('textScale');
 			if (textScale && !isNaN(Number(textScale))) setThemeVar('--text-scale', `${normalizeRemScale(Number(textScale), 0.625, 1.5)}rem`);
 		} catch {}
-	}, [storageKeyPrefix]);
+	}, [storageKeyPrefix, customBridge]);
 
 	return null;
 }

@@ -31,7 +31,7 @@ export type EffectiveWindowControlsStyle = Exclude<WindowControlsStyle, 'system'
 export type WindowControlsCollapsible = boolean | 'dot' | 'ribbon';
 export type WindowSnapSide = 'left' | 'right' | 'full' | null;
 
-interface ElectronWindowBridge {
+export interface ElectronWindowBridge {
 	isXernerxDesktop?: boolean;
 	metadata?: { windowControls?: WindowControlsStyle };
 	getMetadata?: () => Promise<{ windowControls?: WindowControlsStyle }>;
@@ -39,6 +39,7 @@ interface ElectronWindowBridge {
 	minimize?: () => void | Promise<void>;
 	maximize?: () => void | Promise<void>;
 	isMaximized?: () => Promise<boolean>;
+	onMaximizedChange?: (cb: (maximized: boolean) => void) => () => void;
 	close?: () => void | Promise<void>;
 	setDockedMode?: (side?: 'left' | 'right' | null) => Promise<{ side?: 'left' | 'right' | null }>;
 	getDockedState?: () => Promise<{ side?: 'left' | 'right' | null }>;
@@ -57,12 +58,17 @@ interface ElectronWindowBridge {
 	setMuted?: (muted: boolean) => Promise<boolean | void> | void;
 }
 
-function getElectronBridge(): ElectronWindowBridge | undefined {
+/**
+ * Resolves the active Electron window bridge: prefers an explicit `bridge` prop,
+ * otherwise falls back to the standard `window.electron` global.
+ */
+export function resolveElectronBridge(customBridge?: ElectronWindowBridge): ElectronWindowBridge | undefined {
+	if (customBridge) return customBridge;
 	if (typeof window === 'undefined') return undefined;
 	return (window as unknown as { electron?: ElectronWindowBridge }).electron;
 }
 
-export function useWindowControlsStyle(): {
+export function useWindowControlsStyle(customBridge?: ElectronWindowBridge): {
 	windowControls: WindowControlsStyle;
 	effectiveControls: EffectiveWindowControlsStyle;
 	effectiveAlignment: 'left' | 'right';
@@ -73,7 +79,7 @@ export function useWindowControlsStyle(): {
 	const [electronControls, setElectronControls] = useState<WindowControlsStyle>('system');
 
 	useEffect(() => {
-		const bridge = getElectronBridge();
+		const bridge = resolveElectronBridge(customBridge);
 		if (bridge?.metadata?.windowControls) {
 			setElectronControls(bridge.metadata.windowControls);
 		}
@@ -93,7 +99,7 @@ export function useWindowControlsStyle(): {
 			window.removeEventListener('xernerx:metadata-updated', handleMetaUpdate);
 			unsubscribe?.();
 		};
-	}, []);
+	}, [customBridge]);
 
 	const windowControls: WindowControlsStyle = preferences.windowControls && preferences.windowControls !== 'system' ? preferences.windowControls : electronControls;
 	const effectiveControls: EffectiveWindowControlsStyle = windowControls === 'system' ? (platform === 'macos' ? 'macos' : 'windows') : windowControls;
@@ -141,6 +147,8 @@ export interface HeaderWindowControlsProps {
 	collapsible?: WindowControlsCollapsible;
 	/** Float expanded `ribbon` collapsible controls cleanly inside the header over sibling items so header buttons never shift or bleed through. */
 	overlay?: boolean;
+	/** Optional custom Electron window bridge overriding `window.electron`. */
+	bridge?: ElectronWindowBridge;
 	/** Optional state callbacks for web previews or custom shells without Electron IPC. */
 	onPinChange?: (pinned: boolean) => void;
 	onFullscreenChange?: (fullscreen: boolean) => void;
@@ -219,6 +227,7 @@ export function HeaderWindowControls({
 	showMute,
 	collapsible = false,
 	overlay = false,
+	bridge: customBridge,
 	onPinChange,
 	onFullscreenChange,
 	onShadeChange,
@@ -232,7 +241,8 @@ export function HeaderWindowControls({
 }: HeaderWindowControlsProps) {
 	const { t } = useSafeLocale();
 	const dirtyState = useSafeDirtyState();
-	const { effectiveControls: detectedControls, isRightAligned } = useWindowControlsStyle();
+	const { effectiveControls: detectedControls, isRightAligned } = useWindowControlsStyle(customBridge);
+	const getActiveBridge = () => resolveElectronBridge(customBridge);
 	const effectiveControls = forcedControls ?? detectedControls;
 	const controlsOnLeft = explicitAlign ? explicitAlign === 'left' : isRightAligned;
 	const isVertical = alignment === 'vertical';
@@ -375,7 +385,7 @@ export function HeaderWindowControls({
 	}, []);
 
 	useEffect(() => {
-		const bridge = getElectronBridge();
+		const bridge = resolveElectronBridge(customBridge);
 		const validBridge = Boolean(bridge && (bridge.isXernerxDesktop || typeof bridge.minimize === 'function' || typeof bridge.close === 'function'));
 		setHasBridge(validBridge);
 		setBridgeFlags({
@@ -398,19 +408,21 @@ export function HeaderWindowControls({
 		bridge?.getDockedState?.()?.then?.((st) => {
 			if (st && typeof st === 'object') setDockedSide(st.side || null);
 		});
+		const unsubMax = bridge?.onMaximizedChange?.((val) => setMaximized(Boolean(val)));
 		const unsubDock = bridge?.onDockedStateChange?.((st) => {
 			if (st && typeof st === 'object') setDockedSide(st.side || null);
 		});
 		return () => {
+			unsubMax?.();
 			unsubDock?.();
 		};
-	}, []);
+	}, [customBridge]);
 
 	if (!isApp && !hasBridge) return null;
 
 	const handleClose = () => {
 		const performClose = () => {
-			void getElectronBridge()?.close?.();
+			void getActiveBridge()?.close?.();
 		};
 		if (dirtyState) {
 			dirtyState.guardNavigation(performClose, 'window:close');
@@ -420,7 +432,7 @@ export function HeaderWindowControls({
 	};
 
 	const toggleMaximize = async () => {
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.maximize) {
 			await electron.maximize();
 			const nextMax = Boolean(await electron.isMaximized?.());
@@ -438,7 +450,7 @@ export function HeaderWindowControls({
 
 	const applySnap = async (side: WindowSnapSide) => {
 		setSnapOpen(false);
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (side === 'full') {
 			if (electron?.maximize && !maximized) {
 				await electron.maximize();
@@ -462,7 +474,7 @@ export function HeaderWindowControls({
 	};
 
 	const cycleDockedMode = async () => {
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (!electron?.setDockedMode) {
 			setDockedSide((prev) => {
 				const next = prev === null ? 'left' : prev === 'left' ? 'right' : null;
@@ -483,7 +495,7 @@ export function HeaderWindowControls({
 
 	const togglePin = async () => {
 		const next = !isWindowPinned;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.setAlwaysOnTop) await electron.setAlwaysOnTop(next);
 		setIsWindowPinned(next);
 		onPinChange?.(next);
@@ -491,7 +503,7 @@ export function HeaderWindowControls({
 
 	const toggleOpacity = async () => {
 		const next = !isGhost;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.setOpacity) await electron.setOpacity(next ? 0.6 : 1);
 		setIsGhost(next);
 		onOpacityChange?.(next);
@@ -499,7 +511,7 @@ export function HeaderWindowControls({
 
 	const toggleShade = async () => {
 		const next = !isShaded;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.setWindowShade) await electron.setWindowShade(next);
 		setIsShaded(next);
 		onShadeChange?.(next);
@@ -507,7 +519,7 @@ export function HeaderWindowControls({
 
 	const toggleFullscreen = async () => {
 		const next = !isFullscreen;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.setFullscreen) {
 			await electron.setFullscreen(next);
 		} else if (!onFullscreenChange && typeof document !== 'undefined') {
@@ -522,26 +534,26 @@ export function HeaderWindowControls({
 
 	const togglePopout = async () => {
 		const next = !isPoppedOut;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.openCompanionWindow) await electron.openCompanionWindow(typeof window !== 'undefined' ? window.location.href : undefined);
 		setIsPoppedOut(next);
 		onPopoutChange?.(next);
 	};
 
 	const triggerMoveDisplay = async () => {
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.moveToNextDisplay) await electron.moveToNextDisplay();
 		onMoveDisplay?.();
 	};
 
 	const triggerDuplicate = async () => {
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.duplicateWindow) await electron.duplicateWindow();
 		onDuplicate?.();
 	};
 
 	const triggerReload = async () => {
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.reload) await electron.reload(false);
 		else if (!onReload && typeof window !== 'undefined') window.location.reload();
 		onReload?.();
@@ -549,7 +561,7 @@ export function HeaderWindowControls({
 
 	const toggleMute = async () => {
 		const next = !isMuted;
-		const electron = getElectronBridge();
+		const electron = getActiveBridge();
 		if (electron?.setMuted) await electron.setMuted(next);
 		setIsMuted(next);
 		onMuteChange?.(next);
@@ -1164,7 +1176,7 @@ export function HeaderWindowControls({
 					type="button"
 					aria-label={minLabel}
 					title={minLabel}
-					onClick={() => getElectronBridge()?.minimize?.()}
+					onClick={() => getActiveBridge()?.minimize?.()}
 					className="inline-flex h-7 w-7 items-center justify-center rounded-[0.375rem] border border-transparent p-0 leading-none text-(--text-muted) transition-colors hover:border-(--border)/25 hover:bg-(--foreground)/75 hover:text-(--text)">
 					<Minus size={12} strokeWidth={1.85} className="block shrink-0" />
 				</Button>
@@ -1206,7 +1218,7 @@ export function HeaderWindowControls({
 				type="button"
 				aria-label={minLabel}
 				title={minLabel}
-				onClick={() => getElectronBridge()?.minimize?.()}
+				onClick={() => getActiveBridge()?.minimize?.()}
 				className="inline-flex h-7 w-7 items-center justify-center rounded-[0.375rem] border border-transparent p-0 leading-none text-(--text-muted) transition-colors hover:border-(--border)/22 hover:bg-(--foreground)/70 hover:text-(--text)">
 				<Minus size={12} strokeWidth={1.85} className="block shrink-0" />
 			</Button>,
@@ -1280,7 +1292,7 @@ export function HeaderWindowControls({
 					type="button"
 					aria-label={minLabel}
 					title={minLabel}
-					onClick={() => getElectronBridge()?.minimize?.()}
+					onClick={() => getActiveBridge()?.minimize?.()}
 					className={`inline-flex items-center justify-center p-0 leading-none text-(--text-muted) transition-colors hover:bg-(--accent)/12 hover:text-(--accent) ${
 						isVertical
 							? `h-8 w-full ${!hasUtilities ? (controlsOnLeft ? 'rounded-br-[0.7rem]' : 'rounded-bl-[0.7rem]') : ''}`
@@ -1346,7 +1358,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className="inline-flex h-6 w-6 items-center justify-center rounded-[0.25rem] p-0 leading-none text-(--text-muted) transition-colors hover:text-(--accent)">
 						<Minus size={12} strokeWidth={1.75} className="block shrink-0" />
 					</Button>
@@ -1393,7 +1405,7 @@ export function HeaderWindowControls({
 					type="button"
 					aria-label={minLabel}
 					title={minLabel}
-					onClick={() => getElectronBridge()?.minimize?.()}
+					onClick={() => getActiveBridge()?.minimize?.()}
 					className={`inline-flex items-center justify-center p-0 leading-none text-(--text-muted) transition-colors hover:bg-(--accent)/12 hover:text-(--text) ${
 						isVertical ? `h-8 w-full ${hasUtilities ? '' : 'rounded-b-[0.55rem]'}` : `h-full w-8 ${hasUtilities ? '' : 'rounded-l-[0.55rem]'}`
 					}`}>
@@ -1445,7 +1457,7 @@ export function HeaderWindowControls({
 					type="button"
 					aria-label={minLabel}
 					title={minLabel}
-					onClick={() => getElectronBridge()?.minimize?.()}
+					onClick={() => getActiveBridge()?.minimize?.()}
 					className={`inline-flex items-center justify-center p-0 leading-none text-(--text-muted) transition-colors hover:bg-(--foreground)/65 hover:text-(--text) ${
 						isVertical ? `h-8 w-full ${hasUtilities ? '' : 'rounded-b-[0.425rem]'}` : `h-full w-8 ${hasUtilities ? '' : 'rounded-l-[0.425rem]'}`
 					}`}>
@@ -1497,7 +1509,7 @@ export function HeaderWindowControls({
 					type="button"
 					aria-label={minLabel}
 					title={minLabel}
-					onClick={() => getElectronBridge()?.minimize?.()}
+					onClick={() => getActiveBridge()?.minimize?.()}
 					className="inline-flex h-7 w-7 items-center justify-center rounded-md p-0 leading-none text-(--text-muted) transition-colors hover:bg-(--foreground)/60 hover:text-(--text)">
 					<Minus size={14} strokeWidth={2} className="block shrink-0" />
 				</Button>
@@ -1551,7 +1563,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className="inline-flex h-7 items-center justify-center rounded-[0.25rem] px-1 font-mono text-[0.75rem] leading-none text-(--text-muted) transition-colors hover:bg-(--foreground)/50 hover:text-(--text)">
 						<span aria-hidden="true" className="opacity-50">[</span>
 						<span aria-hidden="true" className="px-0.5">_</span>
@@ -1593,7 +1605,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className="group/btn relative inline-flex h-8 w-8 items-center justify-center p-0 leading-none text-(--text-muted) transition-colors hover:text-(--accent)">
 						<ChamferFrame />
 						<Minus size={13} strokeWidth={2.2} className="relative z-10 block shrink-0" />
@@ -1632,7 +1644,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className={`group/btn inline-flex items-center justify-center rounded-full p-0 leading-none ${isVertical ? 'h-9 w-7' : 'h-7 w-9'}`}>
 						<span className={`inline-flex items-center justify-center rounded-full bg-(--border)/40 text-(--text) transition-all group-hover/btn:bg-(--text-muted)/70 ${isVertical ? 'h-full w-2.5' : 'h-2.5 w-full'}`}>
 							<Minus size={7} strokeWidth={3} className="block shrink-0 opacity-0 transition-opacity group-hover/controls:opacity-100 group-focus-visible/btn:opacity-100" />
@@ -1678,7 +1690,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className={`${keycapBaseClass} text-(--text-muted) hover:border-(--accent)/40 hover:text-(--text)`}>
 						<Minus size={13} strokeWidth={2.25} className="block shrink-0" />
 					</Button>
@@ -1714,7 +1726,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className="inline-flex h-7 w-9 -skew-x-12 items-center justify-center rounded-[0.1875rem] border border-(--border)/22 bg-(--foreground)/65 p-0 leading-none text-(--text-muted) transition-all hover:border-(--accent)/45 hover:bg-(--accent)/18 hover:text-(--text)">
 						<Minus size={13} strokeWidth={2.25} className="block shrink-0 skew-x-12" />
 					</Button>
@@ -1750,7 +1762,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className="group/btn relative inline-flex h-8 w-8 items-center justify-center p-0 leading-none text-(--text-muted) transition-colors hover:text-(--accent)">
 						<HexDoubleFrame />
 						<Minus size={11} strokeWidth={2.25} className="relative z-10 block shrink-0" />
@@ -1789,7 +1801,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className={`group/btn inline-flex h-3.5 w-3.5 items-center justify-center rounded-full p-0 leading-none text-(--background) transition-all hover:scale-110 ${
 							effectiveControls === 'minimal' ? 'bg-(--accent)/35 hover:bg-(--accent)' : 'bg-(--border)/35 hover:bg-(--accent-orange)'
 						}`}>
@@ -1833,7 +1845,7 @@ export function HeaderWindowControls({
 						type="button"
 						aria-label={minLabel}
 						title={minLabel}
-						onClick={() => getElectronBridge()?.minimize?.()}
+						onClick={() => getActiveBridge()?.minimize?.()}
 						className={`${btnSizeClass} ${shapeClass} ${
 							effectiveControls === 'capsule' ? 'hover:bg-(--accent)/20' : 'border border-(--border)/15 bg-(--foreground)/50 hover:border-(--accent)/40 hover:bg-(--accent)/20'
 						} inline-flex items-center justify-center p-0 leading-none text-(--text-muted) transition-all hover:text-(--accent)`}>
@@ -1876,7 +1888,7 @@ export function HeaderWindowControls({
 						aria-label={minLabel}
 						title={minLabel}
 						className="inline-flex h-8 w-8 items-center justify-center rounded-lg p-0 leading-none text-(--text) transition-colors hover:bg-(--foreground)/50 hover:text-(--accent)"
-						onClick={() => getElectronBridge()?.minimize?.()}>
+						onClick={() => getActiveBridge()?.minimize?.()}>
 						<Minus size={16} strokeWidth={2} className="block shrink-0" />
 					</Button>
 					{wrapSnapMaximize(

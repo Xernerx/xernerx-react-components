@@ -176,6 +176,39 @@ export function Tabs({
 			return Math.max(containerEl.clientWidth, parentEl.clientWidth - padX);
 		};
 
+		const measureIntrinsicWidth = (listEl: HTMLDivElement): number => {
+			const listStyle = window.getComputedStyle(listEl);
+			const padX =
+				(parseFloat(listStyle.paddingLeft) || 0) +
+				(parseFloat(listStyle.paddingRight) || 0) +
+				(parseFloat(listStyle.borderLeftWidth) || 0) +
+				(parseFloat(listStyle.borderRightWidth) || 0);
+			const gap = parseFloat(listStyle.columnGap || listStyle.gap) || 0;
+			const buttons = tabRefs.current.filter((el): el is HTMLButtonElement => Boolean(el));
+			let measuredContentTotal = 0;
+
+			const totalButtonsWidth = buttons.reduce((sum, btn) => {
+				const btnStyle = window.getComputedStyle(btn);
+				const btnPadX =
+					(parseFloat(btnStyle.paddingLeft) || 0) +
+					(parseFloat(btnStyle.paddingRight) || 0) +
+					(parseFloat(btnStyle.borderLeftWidth) || 0) +
+					(parseFloat(btnStyle.borderRightWidth) || 0);
+				const btnGap = parseFloat(btnStyle.columnGap || btnStyle.gap) || 0;
+				const contentChildren = Array.from(btn.children).filter((child) => child.getAttribute('aria-hidden') !== 'true') as HTMLElement[];
+				const contentWidth = contentChildren.reduce((cSum, ch) => cSum + ch.getBoundingClientRect().width, 0) + btnGap * Math.max(0, contentChildren.length - 1);
+				measuredContentTotal += contentWidth;
+				return sum + btnPadX + contentWidth;
+			}, 0);
+
+			// Real browsers measure intrinsic content widths (immune to Framer Motion layoutId overshoot & sidebar width transitions).
+			// jsdom returns 0 for getBoundingClientRect(), so fall back to scrollWidth for unit tests.
+			if (measuredContentTotal > 0) {
+				return Math.ceil(padX + gap * Math.max(0, buttons.length - 1) + totalButtonsWidth);
+			}
+			return Math.ceil(listEl.scrollWidth);
+		};
+
 		const measure = (allowExpand: boolean) => {
 			const available = getAvailableWidth();
 			if (available <= 0) return;
@@ -183,7 +216,7 @@ export function Tabs({
 			if (!isCollapsed) {
 				const listEl = tablistRef.current;
 				if (!listEl) return;
-				const needed = Math.ceil(listEl.scrollWidth);
+				const needed = measureIntrinsicWidth(listEl);
 				if (needed > available + 1) {
 					requiredWidthRef.current = needed;
 					collapsedAtWidthRef.current = available;
@@ -193,8 +226,7 @@ export function Tabs({
 			}
 
 			if (!allowExpand) return;
-			const containerGrew = collapsedAtWidthRef.current <= 0 || available > collapsedAtWidthRef.current + 12;
-			if (containerGrew && requiredWidthRef.current > 0 && available >= requiredWidthRef.current + COLLAPSE_HYSTERESIS_PX) {
+			if (requiredWidthRef.current > 0 && available >= requiredWidthRef.current + COLLAPSE_HYSTERESIS_PX) {
 				setIsCollapsed(false);
 			}
 		};
@@ -295,7 +327,7 @@ export function Tabs({
 					e.currentTarget.scrollLeft += e.deltaY;
 				}
 			}}
-			className={`flex ${isVertical ? 'flex-col items-stretch' : canCollapse ? 'items-center overflow-hidden' : 'items-center overflow-x-auto overflow-y-hidden no-scrollbar'} ${
+			className={`flex ${isVertical ? 'flex-col items-stretch' : canCollapse ? 'items-center overflow-clip' : 'items-center overflow-x-auto overflow-y-hidden no-scrollbar'} ${
 				isUnderline ? (isVertical ? 'gap-0.5 pl-1' : 'gap-1') : `${sizeSpec.container} ${!isVertical ? sizeSpec.horizontalHeight : ''}`
 			} ${containerRadius} ${containerSurface} ${fullWidth && !isVertical ? 'w-full' : isVertical ? (fullWidth ? 'w-full' : 'w-fit') : 'w-fit max-w-full'} ${className}`.trim()}>
 			{tabs.map((tab, idx) => {
